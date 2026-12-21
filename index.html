@@ -1,0 +1,79 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Family Trip</title><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png">
+<style>
+body{font:16px system-ui;margin:0 auto;max-width:600px;padding:12px;background:#f6f5f2;color:#222}
+section{background:#fff;border-radius:12px;padding:12px;margin:12px 0}h2{font-size:18px;margin:0 0 8px}
+button,a.b,input{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid #bbb;background:#fff;color:#222;text-decoration:none;display:inline-block;margin:3px 2px}
+li{margin:4px 0}
+</style></head><body><h1>Family Trip 🇨🇳🇲🇴🇭🇰</h1>
+<label>Arrival date <input type="date" id="start" value="2026-12-31"></label>
+<p><button id="join">Set up family sync</button> <span id="status">Sync off</span></p>
+<div id="days"></div>
+<section id="share"><h2>Share plans</h2><p>Send your plans to another phone, then paste them there.</p>
+<button id="exp">Copy my plans</button><button id="imp">Paste plans</button></section>
+<script src="firebase-app-compat.js"></script>
+<script src="firebase-firestore-compat.js"></script>
+<script src="config.js"></script>
+<script>
+const CITIES=[
+["Shenzhen",4,["OCT-LOFT art district","Lianhuashan Park","Window of the World","Dafen Oil Painting Village","Shenzhen Bay Park","Dongmen Pedestrian Street"]],
+["Guangzhou",4,["Canton Tower","Shamian Island","Chen Clan Ancestral Hall","Yuexiu Park","Pearl River night cruise","Chimelong Safari Park","Beijing Road"]],
+["Macau",2,["Senado Square","Ruins of St Paul's","Monte Fort","A-Ma Temple","Taipa Village","Cotai Strip"]],
+["Hong Kong",2,["Victoria Peak","Star Ferry","Tsim Sha Tsui promenade","Ngong Ping 360 and Big Buddha","Temple Street Night Market","Nan Lian Garden"]]];
+let data={start:"2026-12-31",days:{}};
+try{data=JSON.parse(localStorage.getItem("trip"))||data}catch(e){}
+const save=()=>localStorage.setItem("trip",JSON.stringify(data));
+const el=(t,text,fn)=>{const e=document.createElement(t);if(text)e.textContent=text;if(fn)e.onclick=fn;return e};
+async function copy(t){try{await navigator.clipboard.writeText(t);alert("Copied")}catch(e){prompt("Copy this:",t)}}
+function add(n,t){if(!t)return;(data.days[n]=data.days[n]||[]).push(t);save();render();push({days:{[n]:FV().arrayUnion(t)}})}
+function render(){
+ const root=document.getElementById("days");root.innerHTML="";let n=0;
+ for(const [city,nights,ideas] of CITIES)for(let i=0;i<nights;i++){
+  const day=n++,d=new Date(data.start+"T12:00:00");d.setDate(d.getDate()+day);
+  const s=el("section"),list=data.days[day]||[];
+  s.append(el("h2",d.toLocaleDateString("en-ZA",{weekday:"short",day:"numeric",month:"short"})+" · "+city));
+  const ul=el("ul");list.forEach((t,j)=>{const li=el("li",t+" ");li.append(el("button","✕",()=>{list.splice(j,1);save();render();push({days:{[day]:FV().arrayRemove(t)}})}));ul.append(li)});s.append(ul);
+  s.append(el("button","+ Plan",()=>add(day,prompt("What's the plan?"))));
+  s.append(el("button","Saved idea",()=>{const all=Object.values(data.days).flat(),x=ideas.find(v=>!all.includes(v));x?add(day,x):alert("All ideas used")}));
+  s.append(el("button","Ask AI",()=>copy(`We are a family of four in ${city} on ${d.toDateString()}. Already planned that day: ${list.join(", ")||"nothing"}. Suggest 5 things to do, grouped by area, and say what needs booking.`)));
+  const a=el("a","Nearby food");a.className="b";a.target="_blank";
+  a.href=["Shenzhen","Guangzhou"].includes(city)?"https://uri.amap.com/search?keyword="+encodeURIComponent("餐厅"):"https://www.google.com/maps/search/restaurants+near+me";
+  s.append(a);root.append(s)}
+}
+const st=document.getElementById("start");st.value=data.start;st.onchange=()=>{if(st.value){data.start=st.value;save();render();push({start:data.start})}};
+document.getElementById("exp").onclick=()=>copy(JSON.stringify(data));
+document.getElementById("imp").onclick=()=>{try{const x=JSON.parse(prompt("Paste plans here"));if(x&&x.days&&x.start&&confirm("Replace the plans on this phone?")){data=x;st.value=x.start;save();render()}}catch(e){alert("That didn't work")}};
+let doc=null;
+const FV=()=>doc?firebase.firestore.FieldValue:{arrayUnion(){},arrayRemove(){}};
+const status=t=>document.getElementById("status").textContent=t;
+function push(change){if(doc)doc.set(change,{merge:true}).catch(e=>status("Sync error: "+e.code))}
+function connect(code){
+ firebase.initializeApp(FIREBASE_CONFIG);
+ const db=firebase.firestore();
+ db.enablePersistence({synchronizeTabs:true}).catch(()=>status("Offline changes may be lost if closed"));
+ doc=db.collection("trips").doc(code);
+ document.getElementById("share").hidden=true;
+ document.getElementById("join").textContent="Show family code";
+ if(!localStorage.getItem("uploaded")){
+  for(const [n,list] of Object.entries(data.days))if(list.length)push({days:{[n]:FV().arrayUnion(...list)}});
+  localStorage.setItem("uploaded","1")}
+ doc.onSnapshot({includeMetadataChanges:true},s=>{
+  const x=s.data();
+  if(x){data={start:x.start||data.start,days:x.days||{}};save();st.value=data.start;render()}
+  status(s.metadata.hasPendingWrites?"Waiting to sync":s.metadata.fromCache?"Offline":"Synced")},e=>status("Sync error: "+e.code));
+}
+document.getElementById("join").onclick=()=>{
+ const old=localStorage.getItem("code");
+ if(old)return copy(old);
+ if(!FIREBASE_CONFIG.projectId)return alert("Add your Firebase settings to config.js first");
+ let code=prompt("Paste the family code. Leave empty to create a new one.");
+ if(code===null)return;
+ code=code.trim()||crypto.randomUUID();
+ if(code.length<20||code.includes("/"))return alert("That code isn't complete");
+ localStorage.setItem("code",code);connect(code);copy(code)};
+render();
+const saved=localStorage.getItem("code");
+if(saved&&FIREBASE_CONFIG.projectId)connect(saved);
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");
+</script></body></html>
